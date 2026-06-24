@@ -80,34 +80,62 @@ def collect(api_key, locations):
             continue
 
         zone = data.get("zone", "none")
-        point = {
+        points.append({
             "name": name,
             "lat": lat,
             "lng": lng,
             "zone": zone,
             "color": ZONE_COLORS.get(zone, "#64748b"),
-        }
-        if zone != "none":
-            point["risk"] = data.get("risk")
-            point["magt"] = data.get("mean_annual_ground_temperature_c")
-            point["alt"] = data.get("active_layer_thickness_m")
-        points.append(point)
-        label = zone if zone == "none" else f"{zone} (risk {data.get('risk', {}).get('label', '?')})"
+            "data": data,
+        })
+        risk_label = (data.get("risk") or {}).get("label")
+        label = zone if not risk_label else f"{zone} (risk {risk_label})"
         print(f"  {name}: {label}")
     return points
 
 
+def estimate_of(obj):
+    return obj.get("estimate") if isinstance(obj, dict) else None
+
+
+def ground_temp(magt):
+    if not isinstance(magt, dict):
+        return None, None
+    top = magt.get("at_top_of_permafrost")
+    if estimate_of(top) is not None:
+        return top["estimate"], "top of permafrost"
+    for key, label in (("at_1m", "1 m"), ("at_0_5m", "0.5 m"), ("at_2m", "2 m")):
+        level = magt.get(key)
+        if estimate_of(level) is not None:
+            return level["estimate"], label
+    return None, None
+
+
 def popup_html(p):
+    d = p["data"]
     rows = [f"<b>{p['name']}</b>", f"Zone: {p['zone']}"]
-    if p.get("risk"):
-        r = p["risk"]
-        rows.append(f"Risk: {r['score']} ({r['label']}, {round(r['confidence'] * 100)}% conf)")
-    if p.get("magt"):
-        m = p["magt"]
-        rows.append(f"Ground temp: {m['estimate']}{m['unit']} [{m['low']}, {m['high']}]")
-    if p.get("alt"):
-        a = p["alt"]
-        rows.append(f"Active layer: {a['estimate']}{a['unit']} [{a['low']}, {a['high']}]")
+
+    risk = d.get("risk")
+    if risk:
+        conf = round((risk.get("confidence") or 0) * 100)
+        rows.append(f"Risk: {risk.get('label', '?')} (score {risk.get('score', '?')}, {conf}% conf)")
+
+    maat = estimate_of(d.get("mean_annual_air_temperature_c"))
+    if maat is not None:
+        rows.append(f"Air temp: {maat} °C")
+
+    temp, depth = ground_temp(d.get("mean_annual_ground_temperature_c"))
+    if temp is not None:
+        rows.append(f"Ground temp ({depth}): {temp} °C")
+
+    alt = estimate_of(d.get("active_layer_thickness_m"))
+    if alt is not None:
+        rows.append(f"Active layer: {alt} m")
+
+    talik = estimate_of(d.get("talik_thickness_m"))
+    if talik:
+        rows.append(f"Talik: {talik} m")
+
     return "<br>".join(rows)
 
 
